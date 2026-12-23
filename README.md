@@ -1,63 +1,28 @@
-# KeyQuest V1.3
+# KeyQuest V1.5
 
-**KeyQuest** is a high-performance C++ tool designed to tackle challenging Bitcoin cryptographic puzzles on CPU, such as the 1000 Bitcoin Puzzle (see [~1000 BTC Bitcoin Challenge](https://privatekeys.pw/puzzles/bitcoin-puzzle-tx)). It performs a hybrid or random search combining deterministic range scanning exploration to find a private key matching a given address.
+**KeyQuest** searches a specified private-key range for a match to a Bitcoin P2PKH address derived from a compressed public key, or to a raw hash160. It is intended for cryptographic puzzles such as the [1000 BTC Bitcoin Challenge](https://privatekeys.pw/puzzles/bitcoin-puzzle-tx). Hybrid and Random modes visit keys in different orders without repeating them during an uninterrupted scan. A search stops when it finds a match or exhausts the range.
 
-![KeyQuest](https://decraene.net/images/keyquest/keyquest.jpg "KeyQuest")
-*_The image represents a search on 256 virtual threads, the actual CPU count being 6._
+![KeyQuest V1.5 Hybrid statistics](screenshots/keyquest-hybrid-v1.5.png)
+
+*Hybrid search with demonstration data. Speed varies by machine.*
+
 ## Prerequisites
 
-- A modern Linux distribution
-- A C++17-capable compiler (e.g., `g++`)
-- GNU Make
-- OpenSSL and build development headers:
+- Linux on an x86-64 CPU with AVX2, BMI2, ADX, and FMA. AVX512 is optional.
+- A C++17 compiler with OpenMP support and GNU Make. On Debian or Ubuntu:
+
   ```bash
   sudo apt-get update
-  sudo apt-get install libssl-dev
-  sudo apt install build-essential linux-libc-dev
+  sudo apt-get install build-essential
   ```
-- Email software for notifications (choose one):
-- 
-  *(Update the email address in `KeyQuest.cpp` before compiling.)*
-  
-  - **msmtp**:
-    ```bash
-    sudo apt-get install msmtp
-    ```
-    Configure SMTP settings:
-    ```bash
-    sudo nano /etc/msmtprc
-    ```
-    ```bash
-    defaults
-    auth           on
-    tls            on
-    tls_trust_file /etc/ssl/certs/ca-certificates.crt
-    logfile        ~/.msmtp.log
 
-    account        default
-    host           smtp.example.com
-    port           587
-    user           your_username
-    password       your_password
-    from           your_email@example.com
-    ```
-    Ensure `msmtp` is set as the sendmail alternative or adjust `MAIL_PROGRAM` in the code.
-
-    Test email sending:
-    ```bash
-    echo "This is a test." | msmtp your@email.com
-    ```
-  - **sendmail** (alternative):
-    ```bash
-    sudo apt-get install sendmail
-    ```
-    Uses `/usr/sbin/sendmail` by default. Configure sendmail per your distribution's docs.
-
-    ![KeyQuest mail](https://decraene.net/images/keyquest/mail.jpg "KeyQuest mail")
+- For optional features: the `openssl` command for result encryption; `msmtp`
+  or `sendmail` for email notifications; and `curl` to include the public IP
+  address in those notifications. No OpenSSL development package is needed.
 
 ## Installation
 
-Clone the repository and build the executable:
+Clone the repository and build the executable locally:
 
 ```bash
 git clone https://github.com/Benjade/KeyQuest.git
@@ -65,22 +30,32 @@ cd KeyQuest
 make
 ```
 
-This produces the `KeyQuest` binary in the project root.
+`make` produces a single `KeyQuest` executable in the project root. At runtime,
+it selects AVX512F/BW/DQ/VL hashing when supported by both the CPU and operating
+system; otherwise it uses AVX2, with SHA-NI where available. The default build
+uses `CPU=native` for tuning but retains the AVX2 instruction baseline. Use
+`make CPU=generic` to disable native tuning. Build on the target system for
+library compatibility; no precompiled binary is distributed.
 
 ## Usage
 
-Run the program with optional flags and follow the interactive prompts:
+Run the program and follow the interactive prompts:
 
 ```bash
-./KeyQuest [-c] [-b <batchSize>]
+./KeyQuest [-c] [-b <batchSize>] [-d]
 ```
 
-- `-c`  
-  Load saved settings from `config.txt` before prompting.  
-- `-b <batchSize>`  
-  Override ECC batch size (`g_pointsBatchSize`, default = 512).
+| Option | Effect |
+| --- | --- |
+| `-c` | Load reusable settings from `config.txt` for a new search. |
+| `-b <batchSize>` | Set the ECC batch size (default: `512`). |
+| `-d` | Print every generated private key for debugging. Use only in controlled tests. |
 
-**Fast-test (Puzzle 70) example**:
+`config.txt` is not shipped with the source. Choosing **Save configuration**
+creates it locally with reusable input settings. Search progress is saved
+separately in a checkpoint.
+
+**Quick test (Puzzle 70):**
 
 ```bash
 ./KeyQuest
@@ -90,47 +65,144 @@ Run the program with optional flags and follow the interactive prompts:
 #   Suffix:   6
 ```
 
-1. **Load config**  
-   Choose to load saved settings from `config.txt` (`-c`).
+For a new search, the menu collects the following settings. Select a saved
+checkpoint first if you intend to resume a search.
 
-2. **Batch size**  
-   Override ECC batch size with `-b <batchSize>` (optional).
+1. **Encryption:** Choose whether to encrypt a found result. This requires the
+   `openssl` command.
 
-3. **Encryption**  
-   Opt to encrypt the result file (`keyfound.txt`) if a key is found.
+2. **Workers:** Choose the OpenMP worker count (default: the available logical
+   processors).
 
-4. **Threads**  
-   Specify the number of OpenMP threads (default = CPU cores).
+3. **Target:** Enter a mainnet P2PKH address derived from a compressed public
+   key (for example, `19YZECX...`) or a 40-digit hexadecimal hash160. P2SH addresses
+   and addresses derived from uncompressed public keys are not supported.
 
-5. **Target address**  
-   Enter a Base58 Bitcoin address (e.g. `19YZECX...`) or a 40-hex-digit raw hash160.
+4. **Range:** Enter an inclusive hexadecimal range as `<start>:<end>`. Keys
+   must be valid secp256k1 private scalars, from `1` through the curve order
+   minus one.
 
-6. **Search range**  
-   Provide a hex range `<start>:<end>` for sequential scanning.
+5. **Suffix length and mode:** Enter `0` for Random mode over the entire range.
+   Any positive suffix length, including the full range width, selects Hybrid
+   mode. Hybrid visits suffix chunks in a randomized order within each prefix.
 
-7. **Random suffix**  
-   Set the number of random hex digits for suffix sampling  
-   (`0` = full-random, `>0` = Hybrid mode).
+6. **Worker progress:** Choose whether to display a sampled key for each worker.
 
-8. **Thread progress display**  
-   Optionally hide per-thread status output.
+7. **Saved settings and checkpoint name:** Optionally save the input settings
+   to `config.txt` and assign a display name to this search's checkpoint.
+   Saving settings does not save search progress.
 
-During execution, KeyQuest displays a full-screen live UI with:
+The live display reports:
 
-- **Speed** (Mkeys/s)  
-- **Total checked** / **total combos**  
-- **% progress**, **prefix restarts**, **elapsed time**  
-- Optional **per-thread progress**
+- Speed in millions of keys per second.
+- Keys checked, valid keys in the range, suffix combinations (`16^n`), and percentage covered.
+- Prefix rotation and completion counts, elapsed time, and an estimated time to complete the scan.
+- An optional key sample from each worker's current batch.
 
-When a matching key is found:
+The key ETA assumes a match exists and places it near the midpoint of the
+remaining work; it does not predict where a key will actually appear. Workers
+advance independently, so the displayed prefixes need not be sorted even
+though their assignment is deterministic.
 
-- Sends an **HTML email** via `msmtp` (or `sendmail`) containing the private key, public key, WIF & stats.  
-- Appends the result to `keyfound.txt` (encrypted if enabled).  
+### Checkpoints and resume
+
+Each search creates a unique `KeyQuest.checkpoint.<id>` in its working
+directory. At startup, the menu lists saved searches by mode, range, and
+progress. Enter a number to resume one, `Y` for the most recent, or `0`/`N` for
+a new search. A new search never overwrites another checkpoint. The older
+`KeyQuest.checkpoint` filename is also recognized.
+
+A new search may have a display name of up to 120 UTF-8 bytes, including spaces
+and accents. The name appears in the menu but does not determine the filename;
+multiple searches may share a display name. Checkpoints created before names
+were supported remain available.
+
+A checkpoint stores the target, range, mode, batch size, randomized order, and
+worker positions. Resume with the saved worker count; omit `-b` or use the
+saved value. A different explicit batch size is rejected. If moving to another
+machine, copy the checkpoint into the directory from which you run KeyQuest.
+
+Press **Ctrl-C** to finish the current batches, save an exact restart point,
+and leave the final statistics on screen. KeyQuest also saves periodically. An
+abrupt termination may replay keys checked since the last saved point, but it
+will not skip keys. A completed search or a saved match removes only its own
+checkpoint. Only one KeyQuest process may use a working directory at a time;
+use separate directories for simultaneous searches.
+
+### Result and notifications
+
+When a match is found, KeyQuest saves the private key first, then displays the
+result directly below the final statistics. It appends the result to
+`keyfound.txt`. With encryption enabled, the latest result is
+`keyfound.txt.enc`; previous encrypted results are retained as numbered files.
+If encryption is interrupted, keep any `keyfound.recovery.*` plaintext file
+until the result is recovered.
+
+![KeyQuest V1.5 result example](screenshots/keyquest-found-v1.5.png)
+
+*Result shown with a public demonstration key.*
+
+#### Email notifications
+
+After saving and displaying a match, KeyQuest attempts to send an HTML email
+with the private key, public key, WIF, and search statistics. Before building,
+set `MAIL_TO` and `MAIL_FROM` in `KeyQuest.cpp` to valid email addresses;
+`MAIL_FROM` should match the sender configured in your mail transport. The
+default `MAIL_PROGRAM` is `msmtp -t`. Delivery requires a configured transport,
+but a delivery failure does not discard the saved result. The email contains
+the private key and WIF in plain text even when the local result file is
+encrypted.
+
+For `msmtp`, install the package and configure your SMTP account locally. For
+example, on Debian or Ubuntu:
+
+```bash
+sudo apt-get install msmtp
+```
+
+Example `~/.msmtprc` (replace all placeholders with your provider's settings):
+
+```text
+defaults
+auth           on
+tls            on
+tls_trust_file /etc/ssl/certs/ca-certificates.crt
+
+account        default
+host           smtp.example.com
+port           587
+user           your_username
+password       your_password
+from           your_email@example.com
+```
+
+Keep credentials in that local file, not in this repository. Restrict its
+permissions with `chmod 600 ~/.msmtprc`, and test the transport separately:
+
+```bash
+printf 'To: you@example.com\nSubject: KeyQuest test\n\nTest\n' | msmtp -t
+```
+
+Alternatively, install and configure `sendmail` and set `MAIL_PROGRAM` in
+`KeyQuest.cpp` to `/usr/sbin/sendmail -t` before building. The optional `curl`
+command adds the public IP address to the email.
+
+![KeyQuest V1.5 email notification preview](screenshots/keyquest-email-v1.5.png)
+
+*KeyQuest V1.5 email notification preview.*
 
 ## Features
 
-- **Hybrid search**: combines sequential prefix scanning and random suffix sampling for exhaustive coverage.
-- **Multi-threaded**: leverages OpenMP; configurable thread count with optional dynamic adjustment (`OMP_DYNAMIC`).
+- **Hybrid search**: assigns prefixes to workers in a deterministic sequence and
+  permutes each prefix's suffix chunks without replacement. Workers share
+  chunks when there are fewer prefixes than workers.
+- **Random search**: permutes chunks across the entire range without
+  replacement and distributes them among workers.
+- **Complete coverage**: keys within a chunk are sequential; each full ECC
+  block covers `2 × batchSize` keys. An uninterrupted full scan checks every
+  valid key once. Older Hybrid checkpoints retain their explored prefixes
+  while the remaining prefixes enter the new schedule without overlap.
+- **Multi-threaded**: leverages OpenMP with a configurable thread count.
 - **Live statistics**: displays speed (Mkeys/s), progress percentage, total restarts, and per-thread status.
 - **Email alerts**: high-priority HTML notification on key discovery.
 - **Optional encryption**: AES-256-CBC encryption of result file with passphrase protection.
@@ -138,15 +210,20 @@ When a matching key is found:
 
 ## Optimizations
 
-- **AVX2-accelerated hashing**: batch SHA-256 and RIPEMD-160 routines (`sha256_avx2.h`, `ripemd160_avx2.h`).
-- **Batch EC operations**: precomputed point tables and simultaneous multiple-point (BSGS) arithmetic.
-- **Lock-free counters**: atomic updates minimize overhead in hot loops.
+- **Automatic vector hashing**: AVX512F/BW/DQ/VL on supported systems, otherwise AVX2 with optional SHA-NI for SHA-256.
+- **Batch EC operations**: precomputed point tables, batched field inversion, and direct output of computed points without temporary point copies.
+- **Batched counters**: workers accumulate progress before updating the shared total.
 - **Minimal allocations**: thread-local buffers and reuse to reduce latency.
-- **Alternate-screen I/O**: non-blocking stats thread updates the terminal without flicker.
+- **Terminal UI**: a stats thread refreshes the alternate screen during a
+  search; Ctrl-C leaves the final statistics on the normal screen.
 
 ## Third-Party Code
 
-This program uses several optimized routines by Jean‑Luc Pons and Dookoo2, adapted from [VanitySearch](https://github.com/JeanLucPons/VanitySearch) and [Cyclone](https://github.com/Dookoo2/Cyclone).
+- **Elliptic-curve and support routines:** Jean-Luc Pons, from [VanitySearch](https://github.com/JeanLucPons/VanitySearch) and [BSGS](https://github.com/JeanLucPons/BSGS). `IntMod.cpp` also retains disabled `divstep62` reference code credited to Peter Dettman.
+- **Vector hashing and P2PKH decoding:** Ivan M. (credited as CryptI in later source history). The [original AVX2 hash libraries](https://github.com/mangusss/AVX2-SHA256-and-RIPEMD160) provide the SHA-256 and RIPEMD-160 kernels; the AVX512 kernels adapt that implementation to 16 lanes. The earliest public commit located for the P2PKH decoder is signed CryptI.
+- **SHA-NI SHA-256 kernel:** Alex Stapleton, from [cursed-jwt](https://github.com/public/cursed-jwt).
+
+The MIT copyright and permission notices published under the names Ivan M., CryptI, and Alex Stapleton are reproduced below.
 
 ## Donation
 
@@ -155,6 +232,17 @@ If you find **KeyQuest** useful, consider support:
 ```
 1Bitcoinfr7ZVB1cFVgLJJcweVt8JR2Z3o
 ```
+
+## Changelog [1.5]
+
+- One executable selects the AVX512 or AVX2 hash path at runtime; AVX512 source files are in the project root.
+- Fixed the missing-key defect in both former AVX2 and AVX512 versions: suffixes are now covered without replacement, including lengths 3 to 6 and batch boundaries.
+- Hybrid and Random cover the requested range without repeated keys in an uninterrupted run.
+- Both modes save a checkpoint for an exact resume after Ctrl-C. A crash can replay work since the last periodic save without skipping keys.
+- Separate checkpoint files preserve multiple paused searches, and Ctrl-C leaves the statistics visible.
+- Progress, ETA and result display reflect the corrected search, with the found key saved before notifications.
+- Hybrid searches now visit prefixes across the whole range early, including when resuming an older checkpoint. The per-thread display omits leading zero padding before the prefix.
+
 ## Changelog [1.3] – 2025-05-07
 
 ### Build system — `Makefile`
@@ -268,3 +356,37 @@ If you find **KeyQuest** useful, consider support:
 
 - **Improved input validation**  
   - Validates hex-range formatting, suffix count, and prompts user clearly on errors.
+
+## Third-Party MIT Notices
+
+The single executable uses SHA-NI for SHA-256 on the AVX2 path when CPUID
+reports support. The AVX512 path uses its 16-lane SHA-256 implementation.
+SHA-NI adds no dependency beyond the executable's normal runtimes.
+
+`sha256_shani_mb.S` is adapted from the `cursed-jwt` four-stream SHA-NI kernel
+(commit `3e56e616d702e3462d5183653e4e70ad03e82d22`). The following MIT
+notice covers the AVX2 and AVX512 hash kernels, P2PKH decoder, and SHA-NI kernel.
+
+MIT License
+
+Copyright (c) 2024 Ivan M.
+Copyright (c) 2025 CryptI
+Copyright (c) 2026 Alex Stapleton
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

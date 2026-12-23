@@ -1,5 +1,6 @@
 #include "SECP256K1.h"
 #include <string.h>
+#include <stdexcept>
 
 Secp256K1::Secp256K1() {
 }
@@ -195,6 +196,9 @@ Point Secp256K1::DoubleDirect(Point &p) {
 }
 
 Point Secp256K1::ComputePublicKey(Int *privKey) {
+
+  if (privKey->IsZero())
+    throw std::invalid_argument("Private key zero has no public key");
 
   int i = 0;
   uint8_t b;

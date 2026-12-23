@@ -58,14 +58,22 @@ static const uint32_t _init[] __attribute__((aligned(64))) = {
 #define R42(a,b,c,d,e,x,r) Round(a,b,c,d,e,f2(b,c,d),x,0x7A6D76E9ul,r)
 #define R52(a,b,c,d,e,x,r) Round(a,b,c,d,e,f1(b,c,d),x,0,r)
 
-#define LOADW(i) _mm512_set_epi32( *((uint32_t*)blk[0]+i), *((uint32_t*)blk[1]+i), \
-                                   *((uint32_t*)blk[2]+i), *((uint32_t*)blk[3]+i), \
-                                   *((uint32_t*)blk[4]+i), *((uint32_t*)blk[5]+i), \
-                                   *((uint32_t*)blk[6]+i),  *((uint32_t*)blk[7]+i),  \
-                                   *((uint32_t*)blk[8]+i),  *((uint32_t*)blk[9]+i),  \
-                                   *((uint32_t*)blk[10]+i),  *((uint32_t*)blk[11]+i),  \
-                                   *((uint32_t*)blk[12]+i),  *((uint32_t*)blk[13]+i),  \
-                                   *((uint32_t*)blk[14]+i),  *((uint32_t*)blk[15]+i) )
+// Fixed-size memcpy compiles to an unaligned word load without violating
+// alignment or aliasing rules for the byte-oriented input buffers.
+static inline uint32_t loadWord32(const uint8_t *block, int i) {
+    uint32_t word;
+    std::memcpy(&word, block + 4 * i, sizeof(word));
+    return word;
+}
+
+#define LOADW(i) _mm512_set_epi32(loadWord32(blk[0], i), loadWord32(blk[1], i), \
+                                  loadWord32(blk[2], i), loadWord32(blk[3], i), \
+                                  loadWord32(blk[4], i), loadWord32(blk[5], i), \
+                                  loadWord32(blk[6], i), loadWord32(blk[7], i), \
+                                  loadWord32(blk[8], i), loadWord32(blk[9], i), \
+                                  loadWord32(blk[10], i), loadWord32(blk[11], i), \
+                                  loadWord32(blk[12], i), loadWord32(blk[13], i), \
+                                  loadWord32(blk[14], i), loadWord32(blk[15], i))
 
 void Initialize(__m512i* s) {
     std::memcpy(s, _init, sizeof(_init));
@@ -262,21 +270,13 @@ __m512i a2 = a1;
     s[4] = add3(t, b1, c2);
 }
 
-#ifdef _WIN64
-#define DEPACK(d,i) \
-  ((uint32_t*)d)[0] = _mm512_extract_epi32(s[0],i); \
-  ((uint32_t*)d)[1] = _mm512_extract_epi32(s[1],i); \
-  ((uint32_t*)d)[2] = _mm512_extract_epi32(s[2],i); \
-  ((uint32_t*)d)[3] = _mm512_extract_epi32(s[3],i); \
-  ((uint32_t*)d)[4] = _mm512_extract_epi32(s[4],i)
-#else
-#define DEPACK(d,i) \
-  ((uint32_t*)d)[0] = ((uint32_t*)&s[0])[i]; \
-  ((uint32_t*)d)[1] = ((uint32_t*)&s[1])[i]; \
-  ((uint32_t*)d)[2] = ((uint32_t*)&s[2])[i]; \
-  ((uint32_t*)d)[3] = ((uint32_t*)&s[3])[i]; \
-  ((uint32_t*)d)[4] = ((uint32_t*)&s[4])[i]
-#endif
+#define DEPACK(d, i) do {                                  \
+    std::memcpy((d) +  0, &lanes[0][i], sizeof(uint32_t)); \
+    std::memcpy((d) +  4, &lanes[1][i], sizeof(uint32_t)); \
+    std::memcpy((d) +  8, &lanes[2][i], sizeof(uint32_t)); \
+    std::memcpy((d) + 12, &lanes[3][i], sizeof(uint32_t)); \
+    std::memcpy((d) + 16, &lanes[4][i], sizeof(uint32_t)); \
+} while (0)
 
 static const uint64_t sizedesc_32 = 32ULL << 3;
 static const unsigned char pad[64] = {0x80};
@@ -303,13 +303,9 @@ void ripemd160avx512_32(
 
     ripemd160avx512::Transform(s, bs);
 
-#ifndef WIN64
-    uint32_t *s0 = (uint32_t *)&s[0];
-    uint32_t *s1 = (uint32_t *)&s[1];
-    uint32_t *s2 = (uint32_t *)&s[2];
-    uint32_t *s3 = (uint32_t *)&s[3];
-    uint32_t *s4 = (uint32_t *)&s[4];
-#endif
+    alignas(64) uint32_t lanes[5][16];
+    for (int j = 0; j < 5; ++j)
+        std::memcpy(lanes[j], &s[j], sizeof(s[j]));
 
     DEPACK(d0,15);  DEPACK(d1,14);  DEPACK(d2,13);  DEPACK(d3,12);
     DEPACK(d4,11);  DEPACK(d5,10);  DEPACK(d6,9);   DEPACK(d7,8);

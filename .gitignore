@@ -1,0 +1,6 @@
+/KeyQuest
+*.o
+/config.txt
+/KeyQuest.checkpoint*
+/keyfound*
+/tests/

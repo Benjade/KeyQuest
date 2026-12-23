@@ -64,11 +64,18 @@ static const uint32_t _init[] __attribute__((aligned(32))) = {
 #define R42(a, b, c, d, e, x, r) Round(a, b, c, d, e, f2(b, c, d), x, 0x7A6D76E9ul, r)
 #define R52(a, b, c, d, e, x, r) Round(a, b, c, d, e, f1(b, c, d), x, 0, r)
 
-// Macros to load words from the message blocks
-#define LOADW(i) _mm256_set_epi32(*((uint32_t *)blk[0] + i), *((uint32_t *)blk[1] + i), \
-                                  *((uint32_t *)blk[2] + i), *((uint32_t *)blk[3] + i), \
-                                  *((uint32_t *)blk[4] + i), *((uint32_t *)blk[5] + i), \
-                                  *((uint32_t *)blk[6] + i), *((uint32_t *)blk[7] + i))
+// Fixed-size memcpy compiles to an unaligned word load without violating
+// alignment or aliasing rules for the byte-oriented input buffers.
+static inline uint32_t loadWord32(const uint8_t *block, int i) {
+    uint32_t word;
+    memcpy(&word, block + 4 * i, sizeof(word));
+    return word;
+}
+
+#define LOADW(i) _mm256_set_epi32(loadWord32(blk[0], i), loadWord32(blk[1], i), \
+                                  loadWord32(blk[2], i), loadWord32(blk[3], i), \
+                                  loadWord32(blk[4], i), loadWord32(blk[5], i), \
+                                  loadWord32(blk[6], i), loadWord32(blk[7], i))
 
 // Initialize state 
 void Initialize(__m256i *s) {
@@ -273,21 +280,13 @@ void Transform(__m256i *s, uint8_t *blk[8]) {
     s[4] = add3(t, b1, c2);
 }
 
-#ifdef WIN64
-#define DEPACK(d, i)                                   \
-    ((uint32_t *)d)[0] = _mm256_extract_epi32(s[0], i); \
-    ((uint32_t *)d)[1] = _mm256_extract_epi32(s[1], i); \
-    ((uint32_t *)d)[2] = _mm256_extract_epi32(s[2], i); \
-    ((uint32_t *)d)[3] = _mm256_extract_epi32(s[3], i); \
-    ((uint32_t *)d)[4] = _mm256_extract_epi32(s[4], i);
-#else
-#define DEPACK(d, i)                                  \
-    ((uint32_t *)d)[0] = ((uint32_t *)&s[0])[i];      \
-    ((uint32_t *)d)[1] = ((uint32_t *)&s[1])[i];      \
-    ((uint32_t *)d)[2] = ((uint32_t *)&s[2])[i];      \
-    ((uint32_t *)d)[3] = ((uint32_t *)&s[3])[i];      \
-    ((uint32_t *)d)[4] = ((uint32_t *)&s[4])[i];
-#endif
+#define DEPACK(d, i) do {                             \
+    memcpy((d) +  0, &lanes[0][i], sizeof(uint32_t)); \
+    memcpy((d) +  4, &lanes[1][i], sizeof(uint32_t)); \
+    memcpy((d) +  8, &lanes[2][i], sizeof(uint32_t)); \
+    memcpy((d) + 12, &lanes[3][i], sizeof(uint32_t)); \
+    memcpy((d) + 16, &lanes[4][i], sizeof(uint32_t)); \
+} while (0)
 
 static const uint64_t sizedesc_32 = 32 << 3;
 static const unsigned char pad[64] = { 0x80 };
@@ -318,13 +317,9 @@ void ripemd160avx2_32(
     // Process message blocks
     ripemd160avx2::Transform(s, bs);
 
-#ifndef WIN64
-    uint32_t *s0 = (uint32_t *)&s[0];
-    uint32_t *s1 = (uint32_t *)&s[1];
-    uint32_t *s2 = (uint32_t *)&s[2];
-    uint32_t *s3 = (uint32_t *)&s[3];
-    uint32_t *s4 = (uint32_t *)&s[4];
-#endif
+    alignas(32) uint32_t lanes[5][8];
+    for (int j = 0; j < 5; ++j)
+        memcpy(lanes[j], &s[j], sizeof(s[j]));
 
     // Unpack the hash values to the output buffers
     DEPACK(d0, 7);

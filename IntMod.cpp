@@ -32,6 +32,24 @@ static uint32_t MM32;     // 32bits lsb negative inverse of P
 static uint64_t MM64;     // 64bits lsb negative inverse of P
 #define MSK62  0x3FFFFFFFFFFFFFFF
 
+// Keep every field product canonical in [0, p-1]. The final carry cannot be
+// discarded: (p-1)^2 is one counterexample to the old reduction.
+static inline void normalize_k1_product(uint64_t *z, unsigned char carry) {
+  constexpr uint64_t C = 0x1000003D1ULL;
+  constexpr uint64_t P0 = 0xFFFFFFFEFFFFFC2FULL;
+  while (carry) {
+    carry = _addcarry_u64(0, z[0], C, z + 0);
+    carry = _addcarry_u64(carry, z[1], 0, z + 1);
+    carry = _addcarry_u64(carry, z[2], 0, z + 2);
+    carry = _addcarry_u64(carry, z[3], 0, z + 3);
+  }
+  if (z[3] == UINT64_MAX && z[2] == UINT64_MAX &&
+      z[1] == UINT64_MAX && z[0] >= P0) {
+    z[0] -= P0;
+    z[1] = z[2] = z[3] = 0;
+  }
+}
+
 extern Int _ONE;
 
 // ------------------------------------------------
@@ -363,7 +381,6 @@ void Int::DivStep62(Int* u,Int* v,int64_t* eta,int* pos,int64_t* uu,int64_t* uv,
 
 // ------------------------------------------------
 
-uint64_t totalCount;
 
 void Int::ModInv() {
 
@@ -541,7 +558,6 @@ void Int::ModInv() {
     //printf("V=%s\n",v.GetBase16().c_str());
     //printf("R=%s\n",r.GetBase16().c_str());
     //printf("S=%s\n",s.GetBase16().c_str());
-    totalCount++;
 
   }
   
@@ -750,14 +766,15 @@ void Int::SetupField(Int *n, Int *R, Int *R2, Int *R3, Int *R4) {
 
   // Last digit inversions (Newton's iteration)
   {
-    int64_t x, t;
-    x = t = (int64_t)n->bits64[0];
+    // The inverse is computed modulo 2^64; unsigned wraparound is required.
+    uint64_t t = n->bits64[0];
+    uint64_t x = t;
     x = x * (2 - t * x);
     x = x * (2 - t * x);
     x = x * (2 - t * x);
     x = x * (2 - t * x);
     x = x * (2 - t * x);
-    MM64 = (uint64_t)(-x);
+    MM64 = uint64_t(0) - x;
     MM32 = (uint32_t)MM64;
   }
   _P.Set(n);
@@ -960,7 +977,7 @@ void Int::ModMulK1(Int *a, Int *b) {
   c = _addcarry_u64(c, r512[2], 0ULL, bits64 + 2);
   c = _addcarry_u64(c, r512[3], 0ULL, bits64 + 3);
 
-  // Probability of carry here or that this>P is very very unlikely
+  normalize_k1_product(bits64, c);
   bits64[4] = 0; 
 #if BISIZE==512
   bits64[5] = 0;
@@ -1038,7 +1055,7 @@ void Int::ModMulK1(Int *a) {
   c = _addcarry_u64(c, r512[1], ah, bits64 + 1);
   c = _addcarry_u64(c, r512[2], 0, bits64 + 2);
   c = _addcarry_u64(c, r512[3], 0, bits64 + 3);
-  // Probability of carry here or that this>P is very very unlikely
+  normalize_k1_product(bits64, c);
   bits64[4] = 0;
 #if BISIZE==512
   bits64[5] = 0;
@@ -1176,7 +1193,7 @@ void Int::ModSquareK1(Int *a) {
   c = _addcarry_u64(c, r512[1], u11, bits64 + 1);
   c = _addcarry_u64(c, r512[2], 0, bits64 + 2);
   c = _addcarry_u64(c, r512[3], 0, bits64 + 3);
-  // Probability of carry here or that this>P is very very unlikely
+  normalize_k1_product(bits64, c);
   bits64[4] = 0;
 #if BISIZE==512
   bits64[5] = 0;

@@ -5,11 +5,11 @@ using namespace std;
 
 IntGroup::IntGroup(int size) {
   this->size = size;
-  subp = (Int *)malloc(size * sizeof(Int));
+  subp = new Int[size];
 }
 
 IntGroup::~IntGroup() {
-  free(subp);
+  delete[] subp;
 }
 
 void IntGroup::Set(Int *pts) {

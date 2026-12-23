@@ -21,16 +21,24 @@
 #include <math.h>
 #include <emmintrin.h>
 #include "Timer.h"
-#include <openssl/rand.h>
+#include <sys/random.h>
+#include <cerrno>
 #include <stdexcept>
 
 // -----------------------------------------------------------------------------  
-// rndl() : retourne 32 bits aléatoires via OpenSSL  
+// rndl() : obtain 32 bits from the Linux kernel CSPRNG.
 // -----------------------------------------------------------------------------
 static inline uint32_t rndl() {
     uint32_t v;
-    if (RAND_bytes(reinterpret_cast<unsigned char*>(&v), sizeof(v)) != 1)
-        throw std::runtime_error("RAND_bytes failed in rndl()");
+    unsigned char *ptr = reinterpret_cast<unsigned char*>(&v);
+    size_t remaining = sizeof(v);
+    while (remaining) {
+        ssize_t got = getrandom(ptr, remaining, 0);
+        if (got < 0 && errno == EINTR) continue;
+        if (got <= 0) throw std::runtime_error("getrandom failed in rndl()");
+        ptr += got;
+        remaining -= size_t(got);
+    }
     return v;
 }
 
@@ -498,21 +506,20 @@ unsigned char Int::GetByte(int n) {
 void Int::Set32Bytes(unsigned char *bytes) {
 
   CLEAR();
-  uint64_t *ptr = (uint64_t *)bytes;
-  bits64[3] = _byteswap_uint64(ptr[0]);
-  bits64[2] = _byteswap_uint64(ptr[1]);
-  bits64[1] = _byteswap_uint64(ptr[2]);
-  bits64[0] = _byteswap_uint64(ptr[3]);
+  for (int i = 0; i < 4; ++i) {
+    uint64_t word;
+    memcpy(&word, bytes + 8 * i, sizeof(word));
+    bits64[3 - i] = _byteswap_uint64(word);
+  }
 
 }
 
 void Int::Get32Bytes(unsigned char *buff) {
 
-  uint64_t *ptr = (uint64_t *)buff;
-  ptr[3] = _byteswap_uint64(bits64[0]);
-  ptr[2] = _byteswap_uint64(bits64[1]);
-  ptr[1] = _byteswap_uint64(bits64[2]);
-  ptr[0] = _byteswap_uint64(bits64[3]);
+  for (int i = 0; i < 4; ++i) {
+    uint64_t word = _byteswap_uint64(bits64[3 - i]);
+    memcpy(buff + 8 * i, &word, sizeof(word));
+  }
 
 }
 
@@ -1468,7 +1475,6 @@ bool Int::CheckInv(Int* a) {
 
 }
 
-extern uint64_t totalCount;
 
 void Int::Check() {
 
@@ -1641,7 +1647,6 @@ void Int::Check() {
   else
     printf("ModInv() Edge cases Results Wrong\n");
 
-  totalCount = 0;
 
   for(int64_t i = 0; i <= 100000 && ok; i++) {
     a.Rand(pSize);
@@ -1649,7 +1654,6 @@ void Int::Check() {
     if(i%1000000==0) printf(".");
   }
 
-  printf("Avg = %.2f\n",(double)totalCount/200000.0);
 
   a.Rand(pSize);
   b.Rand(pSize-64);

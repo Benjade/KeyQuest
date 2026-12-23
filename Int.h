@@ -219,7 +219,7 @@ private:
 static uint64_t inline _umul128(uint64_t a, uint64_t b, uint64_t *h) {
   uint64_t rhi;
   uint64_t rlo;
-  __asm__( "mulq  %[b];" :"=d"(rhi),"=a"(rlo) :"1"(a),[b]"rm"(b));
+  __asm__( "mulq  %[b];" :"=d"(rhi),"=a"(rlo) :"1"(a),[b]"rm"(b) :"cc");
   *h = rhi;
   return rlo;
 }
@@ -227,7 +227,7 @@ static uint64_t inline _umul128(uint64_t a, uint64_t b, uint64_t *h) {
 static int64_t inline _mul128(int64_t a, int64_t b, int64_t *h) {
   uint64_t rhi;
   uint64_t rlo;
-  __asm__( "imulq  %[b];" :"=d"(rhi),"=a"(rlo) :"1"(a),[b]"rm"(b));
+  __asm__( "imulq  %[b];" :"=d"(rhi),"=a"(rlo) :"1"(a),[b]"rm"(b) :"cc");
   *h = rhi;
   return rlo;  
 }
@@ -235,7 +235,7 @@ static int64_t inline _mul128(int64_t a, int64_t b, int64_t *h) {
 static uint64_t inline _udiv128(uint64_t hi, uint64_t lo, uint64_t d,uint64_t *r) {
   uint64_t q;
   uint64_t _r;
-  __asm__( "divq  %[d];" :"=d"(_r),"=a"(q) :"d"(hi),"a"(lo),[d]"rm"(d));
+  __asm__( "divq  %[d];" :"=d"(_r),"=a"(q) :"d"(hi),"a"(lo),[d]"rm"(d) :"cc");
   *r = _r;
   return q;  
 }

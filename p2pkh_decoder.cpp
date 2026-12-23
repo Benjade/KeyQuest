@@ -194,6 +194,10 @@ std::vector<uint8_t> getHash160(const std::string& p2pkh_address) {
     std::vector<uint8_t> data(decoded.begin(), decoded.begin() + 21);
     std::vector<uint8_t> checksum(decoded.begin() + 21, decoded.end());
 
+    if (data[0] != 0x00) {
+        throw std::invalid_argument("Only mainnet P2PKH addresses are supported.");
+    }
+
     std::vector<uint8_t> hash1 = compute_sha256(data);
     std::vector<uint8_t> hash2 = compute_sha256(hash1);
 

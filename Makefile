@@ -1,8 +1,8 @@
 ###############################################################################
-# KeyQuest V1.3 – "portableperf" Makefile
+# KeyQuest V1.5 – "portableperf" Makefile
 #
 # Quick Options
-# CPU = instruction set (native|generic|znver1|skylake‑avx512…)
+# CPU = tuning target (native|generic|znver1|skylake-avx512…)
 # e.g., make CPU=generic
 # PROF = (empty) → release build
 # dev → debug build (-g -O0)
@@ -15,11 +15,18 @@ CPU   ?= native
 PROF  ?=
 LTO   ?= 1
 
+ifeq ($(CPU),generic)
+  CPU_TUNE = generic
+else
+  CPU_TUNE = $(CPU)
+endif
+
 CXX  ?= g++
 
 SRC  = KeyQuest.cpp SECP256K1.cpp Int.cpp IntGroup.cpp IntMod.cpp Point.cpp \
        ripemd160_avx2.cpp p2pkh_decoder.cpp sha256_avx2.cpp
 OBJ  = $(SRC:.cpp=.o)
+OBJ += sha256_shani_mb.o avx512_sha.o avx512_ripemd.o
 BIN  = KeyQuest
 
 ### ───────────── common options (always active)
@@ -30,10 +37,12 @@ BASEFLAGS = -std=c++17 -Ofast -pipe                     \
             -fassociative-math -fno-trapping-math       \
             -fopenmp -Wno-write-strings                 \
             -fomit-frame-pointer                        \
-            -march=$(CPU)
+            -march=x86-64 -mtune=$(CPU_TUNE)
 
-# Explicit ISA (AVX2…) – disable if compiling for “generic”
+# Explicit ISA (AVX2, BMI2, ADX and FMA) in both native and generic builds.
 CPU_ISA := -mavx2 -mbmi2 -madx -mfma
+AVX512_ISA := -mavx512f -mavx512bw -mavx512dq -mavx512vl \
+              -mbmi2 -madx -mfma
 
 # LTO
 ifeq ($(LTO),1)
@@ -64,13 +73,13 @@ LDOPT += -Wl,--gc-sections
 
 ### ───────────── Compilation profiles
 ifeq ($(PROF),dev)                 # debug
-  CXXFLAGS = -g -O0 $(CPU_ISA) $(BASEFLAGS)
+  CXXFLAGS = -g -O0 $(BASEFLAGS) $(CPU_ISA)
 else ifeq ($(PROF),pgo-gen)        # passe 1 PGO
-  CXXFLAGS = -fprofile-generate $(CPU_ISA) $(BASEFLAGS)
+  CXXFLAGS = -fprofile-generate $(BASEFLAGS) $(CPU_ISA)
 else ifeq ($(PROF),pgo-use)        # passe 2 PGO
-  CXXFLAGS = -fprofile-use -fprofile-correction $(CPU_ISA) $(BASEFLAGS)
+  CXXFLAGS = -fprofile-use -fprofile-correction $(BASEFLAGS) $(CPU_ISA)
 else                               # release
-  CXXFLAGS = $(CPU_ISA) $(BASEFLAGS)
+  CXXFLAGS = $(BASEFLAGS) $(CPU_ISA)
 endif
 
 LDFLAGS = $(LDOPT)
@@ -78,9 +87,9 @@ LDFLAGS = $(LDOPT)
 ###############################################################################
 #  Targets
 ###############################################################################
-.PHONY: all clean dev pgo pgo-gen pgo-run pgo-use fix_rdtsc
+.PHONY: all clean dev pgo pgo-gen pgo-run pgo-use
 
-all: fix_rdtsc $(BIN)
+all: $(BIN)
 
 dev:  PROF=dev
 dev:  all
@@ -106,10 +115,16 @@ $(BIN): $(OBJ)
 %.o: %.cpp
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-# replace __rdtsc with my_rdtsc (avoids unsupported asm under KVM/QEMU)
-fix_rdtsc:
-	@find . -type f -name '*.cpp' -exec \
-	    sed -i 's/__rdtsc/my_rdtsc/g' {} +
+sha256_shani_mb.o: sha256_shani_mb.S
+	$(CXX) -c $< -o $@
+
+# Keep AVX512 code in separate non-LTO objects so it cannot enter the AVX2
+# baseline before the runtime CPU and OS feature check.
+avx512_sha.o: sha256_avx512.cpp sha256_avx512.h
+	$(CXX) $(BASEFLAGS) $(AVX512_ISA) -fno-lto -c $< -o $@
+
+avx512_ripemd.o: ripemd160_avx512.cpp ripemd160_avx512.h
+	$(CXX) $(BASEFLAGS) $(AVX512_ISA) -fno-lto -c $< -o $@
 
 clean:
 	@echo "Cleaning..."
